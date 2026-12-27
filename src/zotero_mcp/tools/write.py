@@ -6631,12 +6631,10 @@ def _copy_result(key, title=None, *, error=None, status="copied", target_key=Non
         "library. A source may be an RSS feed (source_library_type='feed', id "
         "= its libraryID). if_exists: 'skip' (default), 'file' (add missing "
         "tags, file the match in target_collection_key) or 'duplicate'. "
-        "Matched by DOI, ISBN or URL; an item with none is copied as a new "
-        "item. New group-to-personal copies link back to their originals. "
-        "With 'duplicate', the new copy gets that link even if a linked copy "
-        "already exists. Not copied: subcollections, annotations, "
-        "related links, trashed items. A rate limit stops the batch, listing "
-        "keys not attempted."
+        "Match only by DOI, ISBN or URL. New group-to-personal copies link "
+        "to originals even with 'duplicate'. Excludes subcollections, "
+        "annotations, related links and trashed items. Rate limits stop "
+        "the batch and report unattempted keys."
     ),
 )
 @with_zotero_api_lock
