@@ -6632,7 +6632,9 @@ def _copy_result(key, title=None, *, error=None, status="copied", target_key=Non
         "= its libraryID). if_exists: 'skip' (default), 'file' (add missing "
         "tags, file the match in target_collection_key) or 'duplicate'. "
         "Matched by DOI, ISBN or URL; an item with none is copied as a new "
-        "item. Not copied: subcollections, annotations, "
+        "item. New group-to-personal copies link back to their originals. "
+        "With 'duplicate', the new copy gets that link even if a linked copy "
+        "already exists. Not copied: subcollections, annotations, "
         "related links, trashed items. A rate limit stops the batch, listing "
         "keys not attempted."
     ),
@@ -6736,6 +6738,7 @@ def copy_items_between_libraries(
                     key, source_item, source_children.get(key, []),
                     target_zot, src, file_clients,
                     copy_notes=copy_notes, copy_attachments=copy_attachments,
+                    link_source=src.library_type == "group" and dst.library_type == "user",
                     copy_tags=copy_tags, if_exists=if_exists, target_collection_key=target_collection_key, ctx=ctx,
                 )
             except _RATE_LIMIT_ERRORS as exc:
@@ -6771,7 +6774,8 @@ def _file_copied_item(target_zot, item_key: str, collection_key: str | None, ctx
 
 
 def _copy_one(key, source_item, children, target_zot, src, file_clients, *,
-              copy_notes, copy_attachments, copy_tags, if_exists, ctx, target_collection_key=None) -> dict:
+              copy_notes, copy_attachments, copy_tags, if_exists, ctx, target_collection_key=None,
+              link_source=False) -> dict:
     """Copy one item and its children into the (already active) target library."""
     data = (source_item or {}).get("data", {})
     item_type = data.get("itemType")
@@ -6825,8 +6829,15 @@ def _copy_one(key, source_item, children, target_zot, src, file_clients, *,
                     failed.append(f"Tags: {_helpers.format_zotero_error(exc)}")
             return _copy_result(key, title, status="reused", target_key=existing_key, failed=failed, stopped=stopped)
 
+    def source_relations(item_key):
+        if link_source and item_key:
+            return {"owl:sameAs": [_build_relation_uri(src.library_type, src.library_id, item_key)]}
+        return {}
+
     try:
         payload = _helpers._sanitize_item_for_creation(data, target_zot, copy_tags=copy_tags)
+        if relations := source_relations(key):
+            payload["relations"] = relations
         if target_collection_key:
             payload["collections"] = [target_collection_key]
         create_res = target_zot.create_items([payload])
@@ -6861,18 +6872,28 @@ def _copy_one(key, source_item, children, target_zot, src, file_clients, *,
         else:
             name = child_data.get("title") or child_data.get("filename") or f"Attachment {child.get('key')}"
         try:
+            relations = source_relations(child.get("key") or child_data.get("key"))
             if child_data["itemType"] == "note":
-                ok, reason = _create_child(target_zot, {
+                payload = {
                     "itemType": "note", "parentItem": target_key,
                     "note": child_data.get("note", ""), "tags": tags,
-                })
+                }
+                if relations:
+                    payload["relations"] = relations
+                ok, reason = _create_child(target_zot, payload)
                 if ok:
                     notes += 1
             else:
-                name, reason = _copy_attachment(child, target_zot, target_key, tags, file_clients, ctx)
+                name, reason, link_error = _copy_attachment(
+                    child, target_zot, target_key, tags, file_clients, ctx, relations=relations
+                )
                 if reason is None:
                     attachments += 1
                     copied.append(name)
+                if link_error is not None:
+                    stopped = isinstance(link_error, _RATE_LIMIT_ERRORS)
+                    detail = _rate_limit_message(link_error) if stopped else _helpers.format_zotero_error(link_error)
+                    failed.append(f"Link to original for {name}: {detail}")
         except _RATE_LIMIT_ERRORS as exc:
             reason = _rate_limit_message(exc)
             stopped = True
@@ -6898,8 +6919,9 @@ def _create_child(target_zot, payload) -> tuple[bool, str | None]:
     return False, str(res.get("failed", {}).get("0") if isinstance(res, dict) else res)
 
 
-def _copy_attachment(child, target_zot, target_key, tags, file_clients, ctx) -> tuple[str, str | None]:
-    """Copy one child attachment. Returns (display name, failure reason or None)."""
+def _copy_attachment(child, target_zot, target_key, tags, file_clients, ctx, *,
+                     relations=None) -> tuple[str, str | None, Exception | None]:
+    """Return the display name, copy failure, and any error linking an uploaded file."""
     child_key = child.get("key")
     data = child.get("data", {})
     link_mode = data.get("linkMode")
@@ -6908,14 +6930,17 @@ def _copy_attachment(child, target_zot, target_key, tags, file_clients, ctx) -> 
     if link_mode == "linked_url":
         template = _helpers.item_template_for(target_zot, "attachment", "linked_url")
         template.update(url=data.get("url", ""), title=title, parentItem=target_key, tags=tags)
-        ok, reason = _create_child(target_zot, template)
-        return f"Linked URL: {title}", reason
+        if relations:
+            template["relations"] = relations
+        _, reason = _create_child(target_zot, template)
+        return f"Linked URL: {title}", reason, None
     if link_mode not in ("imported_file", "imported_url"):
         # A linked file lives at a path on one computer; there is nothing to upload.
-        return f"{title}", f"{link_mode} attachments are not copied"
+        return title, f"{link_mode} attachments are not copied", None
 
     filename = data.get("filename") or f"{child_key}.pdf"
     local_client, web_client = file_clients
+    link_error = None
     try:
         with tempfile.TemporaryDirectory() as tmp:
             download = _client.download_attachment_file(
@@ -6925,18 +6950,24 @@ def _copy_attachment(child, target_zot, target_key, tags, file_clients, ctx) -> 
             )
             if download.path is None:
                 tried = "; ".join(download.errors) or "no source had the file"
-                return f"File: {filename}", f"could not fetch the file ({tried})"
+                return f"File: {filename}", f"could not fetch the file ({tried})", None
             # WebDAV first, as the other attach paths do: an upload to Zotero
             # Storage is refused with a 413 on an account over its quota.
             suffix = _helpers._webdav_first_attach(
                 target_zot, filename, str(download.path), target_key, ctx,
                 content_type=data.get("contentType") or _helpers._guess_content_type(filename),
+                relations=relations,
             )
             if suffix is None:
-                ok, suffix, _new_key = _helpers._attach_and_verify(
+                ok, suffix, new_key = _helpers._attach_and_verify(
                     target_zot, filename, str(download.path), target_key, ctx,
                     content_type=data.get("contentType"),
                 )
+                if ok and relations:
+                    try:
+                        _link_uploaded_copy(target_zot, new_key, relations["owl:sameAs"][0], ctx)
+                    except Exception as exc:
+                        link_error = exc
             elif suffix.lstrip().startswith("(WARNING"):
                 ok = False
                 suffix = suffix.strip().removeprefix("(WARNING: ").removesuffix(")")
@@ -6945,8 +6976,23 @@ def _copy_attachment(child, target_zot, target_key, tags, file_clients, ctx) -> 
     except _RATE_LIMIT_ERRORS:
         raise
     except Exception as exc:
-        return f"File: {filename}", _helpers.format_zotero_error(exc)
-    return f"File: {filename}{suffix if ok else ''}", None if ok else suffix
+        return f"File: {filename}", _helpers.format_zotero_error(exc), None
+    return f"File: {filename}{suffix if ok else ''}", None if ok else suffix, link_error
+
+
+def _link_uploaded_copy(target_zot, attachment_key, source_uri, ctx):
+    if not attachment_key:
+        raise ValueError("Upload returned no attachment key.")
+
+    def add_link(item):
+        same_as = _relation_list(item, "owl:sameAs") or []
+        if source_uri not in same_as:
+            item["data"].setdefault("relations", {})["owl:sameAs"] = [*same_as, source_uri]
+        _helpers._strip_unwritable_fields(item)
+
+    response = _helpers._update_item_with_version_retry(target_zot, attachment_key, add_link, ctx=ctx)
+    if not _helpers._handle_write_response(response, ctx):
+        raise RuntimeError(f"Could not update attachment {attachment_key}.")
 
 
 def _format_copy_results(src, dst, results, not_attempted, *, copy_attachments, target_collection_key=None) -> str:

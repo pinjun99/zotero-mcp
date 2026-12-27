@@ -9,7 +9,7 @@ from conftest import DummyContext, FakeZotero
 from pyzotero.zotero_errors import TooManyRequestsError, TooManyRetriesError
 
 from zotero_mcp import client as _client
-from zotero_mcp import server
+from zotero_mcp import server, webdav
 from zotero_mcp.tools import _helpers
 from zotero_mcp.tools.write import _copy_attachment, _copy_library, copy_items_between_libraries
 from zotero_mcp.toolsets import TOOLSETS, validate_toolsets
@@ -389,23 +389,30 @@ class TestCopyItemsExecution:
         assert att_created["parentItem"] == "KEY0000"
 
     @pytest.fixture
-    def group_to_personal_clients(self, monkeypatch):
+    def group_copy_clients(self, monkeypatch, request):
         source_zot, target_zot = FakeZotero(), FakeZotero()
         source_zot.library_id, source_zot.library_type = "6069773", "groups"
-        target_zot.library_id, target_zot.library_type = "0", "users"
-        clients = {"6069773": source_zot, "0": target_zot}
+        target_zot.library_id, target_zot.library_type = getattr(request, "param", ("12345", "users"))
+        clients = {source_zot.library_id: source_zot, target_zot.library_id: target_zot}
 
         def active_client():
             return clients[_client.get_active_library()["library_id"]]
 
-        monkeypatch.delenv("ZOTERO_LIBRARY_ID", raising=False)
+        monkeypatch.setenv("ZOTERO_LIBRARY_ID", "12345")
+        monkeypatch.setenv("ZOTERO_LIBRARY_TYPE", "user")
         monkeypatch.setattr("zotero_mcp.utils.is_local_mode", lambda: False)
+        monkeypatch.setattr(webdav, "is_webdav_configured", lambda: False)
         monkeypatch.setattr(_client, "get_zotero_client", active_client)
         monkeypatch.setattr(_helpers, "_get_write_client", lambda ctx: (active_client(), active_client()))
         return source_zot, target_zot
 
-    def test_group_to_personal_copy_links_originals(self, group_to_personal_clients, monkeypatch, dummy_ctx):
-        source_zot, target_zot = group_to_personal_clients
+    @pytest.mark.parametrize(
+        "group_copy_clients", [("12345", "users"), ("6069774", "groups")],
+        indirect=True, ids=["group-to-personal", "group-to-group"],
+    )
+    def test_group_copy_links_originals_only_in_personal_library(self, group_copy_clients, monkeypatch, dummy_ctx):
+        source_zot, target_zot = group_copy_clients
+        personal = target_zot.library_type == "users"
         source_relations = {
             "dc:relation": "http://zotero.org/groups/6069773/items/OTHER001",
             "owl:sameAs": "http://zotero.org/users/12345/items/OTHER002",
@@ -445,23 +452,28 @@ class TestCopyItemsExecution:
         }]
 
         res = copy_items_between_libraries(
-            "SRC00001", source_library_id="6069773", target_library_id="0", ctx=dummy_ctx,
+            "SRC00001", source_library_id="6069773",
+            target_library_id=target_zot.library_id, ctx=dummy_ctx,
         )
 
         assert "**Status:** Copied" in res
         assert "**Notes copied:** 1" in res
         assert "**Attachments copied:** 2" in res
+        assert f"**Target library:** ID={target_zot.library_id}" in res
         assert len(target_zot.created) == 3
         for payload, source_key in zip(target_zot.created, ["SRC00001", "NOTE0001", "ATCH0001"]):
-            assert payload.get("relations") == {
+            assert payload.get("relations", {}) == ({
                 "owl:sameAs": [f"http://zotero.org/groups/6069773/items/{source_key}"],
+            } if personal else {})
+        if personal:
+            assert len(target_zot.updated) == 1
+            assert target_zot.updated[0]["key"] == "NEWPDF01"
+            assert target_zot.updated[0]["data"]["relations"] == {
+                "dc:relation": destination_relation,
+                "owl:sameAs": ["http://zotero.org/groups/6069773/items/PDF00001"],
             }
-        assert len(target_zot.updated) == 1
-        assert target_zot.updated[0]["key"] == "NEWPDF01"
-        assert target_zot.updated[0]["data"]["relations"] == {
-            "dc:relation": destination_relation,
-            "owl:sameAs": ["http://zotero.org/groups/6069773/items/PDF00001"],
-        }
+        else:
+            assert not target_zot.updated
         assert not source_zot.created
         assert not source_zot.updated
         assert not source_zot.attached
@@ -470,9 +482,9 @@ class TestCopyItemsExecution:
 
     @pytest.mark.parametrize("if_exists, status", [("skip", "Skipped"), ("file", "Reused")])
     def test_group_to_personal_match_does_not_add_a_link(
-        self, group_to_personal_clients, monkeypatch, dummy_ctx, if_exists, status
+        self, group_copy_clients, monkeypatch, dummy_ctx, if_exists, status
     ):
-        source_zot, target_zot = group_to_personal_clients
+        source_zot, target_zot = group_copy_clients
         parent = _paper("SRC00001", "Group Paper", "10.1000/182")
         parent["data"]["tags"] = [{"tag": "from group"}]
         source_zot._items = [parent]
@@ -490,10 +502,29 @@ class TestCopyItemsExecution:
         assert len(target_zot.updated) == (1 if if_exists == "file" else 0)
         assert "owl:sameAs" not in match["data"].get("relations", {})
 
-    def test_group_to_personal_copy_links_webdav_shell(self, group_to_personal_clients, monkeypatch, dummy_ctx):
-        from zotero_mcp import webdav
+    def test_forced_duplicate_links_to_original_even_if_a_linked_copy_exists(
+        self, group_copy_clients, dummy_ctx
+    ):
+        source_zot, target_zot = group_copy_clients
+        source_zot._items = [_paper("SRC00001", "Group Paper")]
+        existing = _paper("EXISTING", "Group Paper")
+        source_uri = "http://zotero.org/groups/6069773/items/SRC00001"
+        existing["data"]["relations"] = {"owl:sameAs": source_uri}
+        target_zot._items = [existing]
 
-        source_zot, target_zot = group_to_personal_clients
+        res = copy_items_between_libraries(
+            "SRC00001", source_library_id="6069773", target_library_id="0",
+            if_exists="duplicate", ctx=dummy_ctx,
+        )
+
+        assert "**Status:** Copied" in res
+        assert len(target_zot.created) == 1
+        assert target_zot.created[0]["relations"] == {"owl:sameAs": [source_uri]}
+        assert existing["data"]["relations"] == {"owl:sameAs": source_uri}
+        assert not target_zot.updated
+
+    def test_group_to_personal_copy_links_webdav_shell(self, group_copy_clients, monkeypatch, dummy_ctx):
+        source_zot, target_zot = group_copy_clients
         self._parent_with_file(source_zot)
         monkeypatch.setattr(webdav, "is_webdav_configured", lambda: True)
         uploaded = []
@@ -527,15 +558,18 @@ class TestCopyItemsExecution:
         ],
     )
     def test_missing_file_link_keeps_uploaded_attachment_in_report(
-        self, group_to_personal_clients, monkeypatch, dummy_ctx, new_key, error, detail
+        self, group_copy_clients, monkeypatch, dummy_ctx, new_key, error, detail
     ):
-        source_zot, target_zot = group_to_personal_clients
+        source_zot, target_zot = group_copy_clients
         self._parent_with_file(source_zot)
         source_zot._items.append(_paper("SRC00002", "Second Paper"))
         monkeypatch.setattr(_helpers, "_attach_and_verify", lambda *a, **k: (True, "", new_key))
 
         def update_item(item, **kwargs):
             assert item["key"] == new_key
+            assert item["data"]["relations"] == {
+                "owl:sameAs": ["http://zotero.org/groups/6069773/items/ATT_FILE"],
+            }
             if error is None:
                 pytest.fail("updated an attachment without a key")
             raise error
@@ -927,7 +961,7 @@ class TestCopiedFileGoesToWebDAVFirst:
         """Record what reaches _webdav_first_attach; Zotero Storage must not be used."""
         calls = []
 
-        def webdav_first(write_zot, filename, path, parent_key, ctx, content_type=None):
+        def webdav_first(write_zot, filename, path, parent_key, ctx, content_type=None, *, relations=None):
             calls.append((write_zot, filename, Path(path).read_bytes(), parent_key, content_type))
             return " (uploaded to WebDAV as NEWATT01.zip)"
 
@@ -941,9 +975,10 @@ class TestCopiedFileGoesToWebDAVFirst:
         return _copy_attachment(child or self._child(), "TARGET", "KEY0000", [], (None, None), ctx)
 
     def test_the_file_goes_to_webdav(self, webdav_calls, dummy_ctx):
-        name, reason = self._copy(dummy_ctx)
+        name, reason, link_error = self._copy(dummy_ctx)
 
         assert reason is None
+        assert link_error is None
         assert name == "File: paper.pdf (uploaded to WebDAV as NEWATT01.zip)"
         assert webdav_calls == [("TARGET", "paper.pdf", b"%PDF-1.4 fake", "KEY0000", "application/pdf")]
 
@@ -974,7 +1009,7 @@ class TestCopiedFileGoesToWebDAVFirst:
             _helpers, "_attach_and_verify", lambda *a, **k: pytest.fail("fell back to Zotero Storage")
         )
 
-        assert self._copy(dummy_ctx) == ("File: paper.pdf", reason)
+        assert self._copy(dummy_ctx) == ("File: paper.pdf", reason, None)
 
     def test_without_webdav_the_file_goes_to_zotero_storage(self, monkeypatch, dummy_ctx):
         monkeypatch.setattr(_helpers, "_webdav_first_attach", lambda *a, **k: None)
@@ -986,7 +1021,7 @@ class TestCopiedFileGoesToWebDAVFirst:
 
         monkeypatch.setattr(_helpers, "_attach_and_verify", attach_and_verify)
 
-        assert self._copy(dummy_ctx) == ("File: paper.pdf", None)
+        assert self._copy(dummy_ctx) == ("File: paper.pdf", None, None)
         assert calls == [("TARGET", "paper.pdf", b"%PDF-1.4 fake", "KEY0000", "application/pdf")]
 
 
@@ -1027,7 +1062,7 @@ class TestCopyWithWebDAVConfigured:
         group.library_type = "groups"
 
         assert _copy_attachment(self._child(), group, "KEY0000", [], (None, None), dummy_ctx) == (
-            "File: paper.pdf", None
+            "File: paper.pdf", None, None
         )
         assert stored == ["paper.pdf"]
         assert group.created == []  # no WebDAV shell
@@ -1045,11 +1080,12 @@ class TestCopyWithWebDAVConfigured:
         personal.library_type = "users"
         personal.delete_item = lambda payload, **k: deleted.append(payload["key"])
 
-        name, reason = _copy_attachment(
+        name, reason, link_error = _copy_attachment(
             self._child(), personal, "KEY0000", [], (None, None), dummy_ctx
         )
 
         assert name == "File: paper.pdf"
+        assert link_error is None
         assert "507 Insufficient Storage" in reason and "KEY0000 was deleted" in reason
         assert deleted == ["KEY0000"]
         assert "s3cret-pass" not in reason

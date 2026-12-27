@@ -2088,7 +2088,8 @@ def _guess_content_type(filename):
     }.get(ext) or mimetypes.guess_type(filename)[0]
 
 
-def _webdav_first_attach(write_zot, filename, file_path, parent_key, ctx, content_type=None):
+def _webdav_first_attach(write_zot, filename, file_path, parent_key, ctx, content_type=None, *,
+                         relations=None):
     """Create attachment shell + WebDAV upload when WebDAV is configured; else return None.
 
     Returns a user-facing suffix or None (caller falls back to attachment_both).
@@ -2113,6 +2114,8 @@ def _webdav_first_attach(write_zot, filename, file_path, parent_key, ctx, conten
     template["parentItem"] = parent_key
     if content_type:
         template["contentType"] = content_type
+    if relations:
+        template["relations"] = relations
     result = write_zot.create_items([template])
     if not (isinstance(result, dict) and result.get("success")):
         return " (WARNING: could not create attachment shell)"
