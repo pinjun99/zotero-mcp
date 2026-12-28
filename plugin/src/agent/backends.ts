@@ -36,6 +36,12 @@
 //                            NOT -32601, so the model call must be picked from what session/new advertised (session.ts
 //                            #modelVia). session/set_config_option works and answers with the full configOptions plus a
 //                            config_option_update update; session/set_mode works; `_meta.steering` is advertised.
+//                            Re-measured 2026-12-28 on 19.8.15: a tool call sends session/request_permission (allow_once /
+//                            allow_always / reject_once / reject_always); session/load replays history and the next turn
+//                            goes on (loadSession: true); session/list omits the title of an ACP session; /compact is
+//                            advertised in availableCommands; no title is pushed. A locked launch
+//                            (`--no-tools --no-extensions --no-skills --no-rules --no-context-files --no-session --no-lsp`)
+//                            translates text without tools or permission frames.
 import type { BackendId, BuiltinBackendId, Spawner } from "../types.ts";
 import { dirnameOf, findBinary } from "./env.ts";
 import { readShimTarget } from "./windows.ts";
@@ -78,11 +84,13 @@ export interface BridgeSpec extends BackendSpec {
   resume: (sessionId: string) => string;
 }
 
-/** A CLI that is itself an ACP agent (`opencode acp`): no bridge to install, no Node needed. */
+/** A CLI that is itself an ACP agent (`opencode acp`, `omp acp`): no bridge to install, no Node needed. */
 export interface NativeSpec extends BackendSpec {
   cli: { name: string; hint: Key };
   /** The arguments that make the CLI serve ACP over stdio. */
   acpArgs: string[];
+  /** Extra argv for a locked (translator) session: no tools, extensions, skills, rules or context files, no saved session. */
+  lockedArgs?: string[];
   resume: (sessionId: string) => string;
 }
 
@@ -95,10 +103,10 @@ const CUSTOM: BackendSpec = {
   apiKeyVars: [], permissionModes: true, briefVia: "first-prompt", claudeMeta: false, compacts: false,
 };
 
-/** The backends run through an npm bridge; OpenCode is its own ACP agent. */
-export type BridgedBackendId = Exclude<BuiltinBackendId, "opencode">;
+/** The backends run through an npm bridge; OpenCode and omp are their own ACP agents. */
+export type BridgedBackendId = Exclude<BuiltinBackendId, "opencode" | "omp">;
 
-export const BACKENDS: Record<BridgedBackendId, BridgeSpec> & Record<"opencode", NativeSpec> = {
+export const BACKENDS: Record<BridgedBackendId, BridgeSpec> & Record<"opencode" | "omp", NativeSpec> = {
   "claude-code": {
     id: "claude-code",
     label: "Claude Code",
@@ -160,9 +168,25 @@ export const BACKENDS: Record<BridgedBackendId, BridgeSpec> & Record<"opencode",
     titlesViaList: { placeholder: /^New session - / },
     resume: (id) => `opencode --session ${id}`,
   },
+  omp: {
+    id: "omp",
+    label: "omp",
+    acpArgs: ["acp"],
+    cli: { name: "omp", hint: "agent.install.omp" },
+    modelVia: "config_option",
+    effortVia: "config_option",
+    // omp runs on whatever providers the user configured in it: no key of ours to strip.
+    apiKeyVars: [],
+    permissionModes: true,
+    briefVia: "first-prompt",
+    claudeMeta: false,
+    compacts: false,
+    lockedArgs: ["--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-session", "--no-lsp"],
+    resume: (id) => `omp --resume ${id}`,
+  },
 };
 
-export const BACKEND_IDS: BuiltinBackendId[] = ["claude-code", "codex", "pi", "opencode"];
+export const BACKEND_IDS: BuiltinBackendId[] = ["claude-code", "codex", "pi", "opencode", "omp"];
 
 export function backendOf(id: BackendId): BackendSpec {
   if (id === "custom") return CUSTOM;
@@ -183,8 +207,8 @@ interface LoginProbe {
 }
 
 /**
- * `claude auth status` prints JSON; `codex login status` prints a sentence. pi has no login of its own, and neither does
- * OpenCode in a sense that matters here: `opencode auth list` counts stored credentials, but with none it still chats on
+ * `claude auth status` prints JSON; `codex login status` prints a sentence. pi and omp have no login of their own, and neither
+ * does OpenCode in a sense that matters here: `opencode auth list` counts stored credentials, but with none it still chats on
  * OpenCode Zen's free models (and keys in the environment count too), so no answer of it means "signed out".
  */
 export async function probeLogin(spawner: Spawner, env: Record<string, string>, id: BackendId, cliPath: string, cliArgs: string[] = []): Promise<LoginProbe> {

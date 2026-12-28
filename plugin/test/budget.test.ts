@@ -13,8 +13,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // languages: panel.js 683k -> 950k, the xpi 227k -> 309k, all eight catalogs bundled and written as UTF-8 (esbuild charset
 // "utf8"; \u escapes made it 1018k). plugin.js reads none of them. In Zotero panel.js still loads in ~35 ms (budget 150).
 // Raised 2026-11-12 with Mermaid diagrams (#823): 981k -> 1003k for ui/mermaid.ts, run only once a diagram shows; the mermaid
-// library itself would have been 5.5 MB. The xpi 322k -> 331k.)
-const BUDGET = { "plugin.js": 12_000, "panel.js": 1_030_000, "zotero-agent.xpi": 340_000 };
+// library itself would have been 5.5 MB. The xpi 322k -> 331k. Raised 2026-12-28 with the omp backend: panel.js 1030k -> 1033k,
+// the xpi 339k.)
+const BUDGET = { "plugin.js": 12_000, "panel.js": 1_036_000, "zotero-agent.xpi": 340_000 };
 
 test("bundles stay within their size budget", () => {
   execFileSync("node", [join(root, "scripts", "build.mjs")], { cwd: root, stdio: "pipe" });

@@ -49,6 +49,13 @@ export const CATALOGS: Record<BackendId, Catalog> = {
     efforts: [],
     model: "opencode/big-pickle", mode: "build",
   },
+  // omp 19.8.15: config options only (model, mode default/plan, thinking).
+  omp: {
+    models: [level("zhipu-coding-plan/glm-5.3-flash", "GLM-5.3 Flash"), level("zhipu-coding-plan/glm-4.6", "GLM-4.6")],
+    modes: [level("default", "Default", "Standard ACP headless mode"), level("plan", "Plan", "Read-only planning mode that drafts a plan to a markdown file before any code changes")],
+    efforts: [level("off", "Off"), level("auto", "Auto"), level("low", "Low"), level("medium", "Medium"), level("high", "High")],
+    model: "zhipu-coding-plan/glm-5.3-flash", mode: "default", effort: "high",
+  },
 };
 
 /**
@@ -82,10 +89,10 @@ export function bigPiCatalog(): Catalog {
 export function defaultSettings(): PanelSettings {
   return {
     backend: "claude-code",
-    model: { "claude-code": "", codex: "", pi: "", opencode: "" },
-    mode: { "claude-code": "", codex: "", pi: "", opencode: "" },
-    effort: { "claude-code": "", codex: "", pi: "", opencode: "" },
-    auth: { "claude-code": "subscription", codex: "subscription", pi: "subscription", opencode: "subscription" },
+    model: { "claude-code": "", codex: "", pi: "", opencode: "", omp: "" },
+    mode: { "claude-code": "", codex: "", pi: "", opencode: "", omp: "" },
+    effort: { "claude-code": "", codex: "", pi: "", opencode: "", omp: "" },
+    auth: { "claude-code": "subscription", codex: "subscription", pi: "subscription", opencode: "subscription", omp: "subscription" },
     prompts: [
       { id: "p1", title: "Detailed summary", text: "Write a detailed summary of this paper.", slot: 1 },
       { id: "p2", title: "Short summary", text: "Summarize this paper in five sentences.", slot: 2 },
@@ -94,7 +101,7 @@ export function defaultSettings(): PanelSettings {
     ],
     followFocus: true, attachSelection: true, attachAreas: true,
     enterToSend: true, showThinking: true, expandTools: false, showUsage: false, openAtStart: false, welcomed: true, scrollOnSend: true, titleSource: "agent", chatFolder: "",
-    translate: true, translateTo: "en", translateModel: { "claude-code": "", codex: "", pi: "", opencode: "" }, uiLanguage: "",
+    translate: true, translateTo: "en", translateModel: { "claude-code": "", codex: "", pi: "", opencode: "", omp: "" }, uiLanguage: "",
     appearance: { ...DEFAULT_APPEARANCE },
   };
 }

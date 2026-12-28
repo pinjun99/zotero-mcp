@@ -11,7 +11,7 @@ const MODE_HELP: Record<string, Key> = {
   build: "mode.build",
 };
 /** Backends with no subscription or API key of ours: they run on the providers set up in the agent itself. */
-export const ownProviders = (b: BackendId): boolean => b === "pi" || b === "opencode";
+export const ownProviders = (b: BackendId): boolean => b === "pi" || b === "opencode" || b === "omp";
 
 export const modeHelp = (m: ModeOption): string => (MODE_HELP[m.id] ? t(MODE_HELP[m.id]!) : m.description ?? "");
 

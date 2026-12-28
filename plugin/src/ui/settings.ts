@@ -133,7 +133,7 @@ export function settingsView(host: SettingsHost, o: SettingsDeps): { el: HTMLEle
 
   function signIn(s: PanelSettings): HTMLElement {
     const b = s.backend;
-    if (ownProviders(b)) return sub(t("settings.signIn"), hint(t(b === "pi" ? "settings.signIn.pi" : "settings.signIn.opencode")));
+    if (ownProviders(b)) return sub(t("settings.signIn"), hint(t(b === "pi" ? "settings.signIn.pi" : b === "omp" ? "settings.signIn.omp" : "settings.signIn.opencode")));
     const mode = s.auth[b] ?? "subscription";
     const st = o.statuses()?.find((x) => x.id === b);
     const input = h("input.input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: keys[b] ? t("settings.key.replace") : t("settings.key.paste"), "aria-label": t("settings.key.label", { agent: BACKEND_LABEL[b] }), value: keyDraft, oninput: () => { keyDraft = input.value; } }) as HTMLInputElement;

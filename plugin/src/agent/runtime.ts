@@ -40,7 +40,8 @@ export const CATALOG_CLEANUP = 'real=$(cd "$1" && pwd -P); d="$HOME/.claude/proj
  * keeps no session. OpenCode: a config (OPENCODE_CONFIG_CONTENT, laid over the user's) that denies every tool but read, glob
  * and grep, and anything outside the session's own empty folder; no Claude Code files (CLAUDE.md, .claude/skills). Denying
  * every tool would be tidier, but OpenCode Zen's free models then refuse the request ("Free usage limit reached", measured on
- * 1.19.5). (codex-acp cannot make a thread ephemeral: Codex keeps its usual session file; OpenCode keeps its too.)
+ * 1.19.5). omp: argv flags (NativeSpec.lockedArgs) that load no tools, extensions, skills, rules or context files and keep
+ * no session. (codex-acp cannot make a thread ephemeral: Codex keeps its usual session file; OpenCode keeps its too.)
  */
 export const OPENCODE_LOCKED = JSON.stringify({ permission: Object.fromEntries(
   ["edit", "bash", "webfetch", "websearch", "task", "skill", "todowrite", "question", "external_directory"].map((k) => [k, "deny"])) });
@@ -49,6 +50,7 @@ async function lockedEnv(spawner: Spawner, env: Record<string, string>, spec: Ba
   if (spec.id === "claude-code") return { MAX_THINKING_TOKENS: "0", ...(model ? { ANTHROPIC_MODEL: model } : {}) };
   if (spec.id === "codex") return { CODEX_CONFIG: JSON.stringify({ sandbox_mode: "read-only", approval_policy: "never", web_search: "disabled" }) };
   if (spec.id === "opencode") return { OPENCODE_CONFIG_CONTENT: OPENCODE_LOCKED, OPENCODE_DISABLE_CLAUDE_CODE: "1" };
+  if (spec.id === "omp") return {};
   if (spawner.windows) throw new Error(t("agent.piWindows"));
   const pi = await findCli(spawner, env, spec);
   if (!pi) throw new Error(t(spec.cli!.hint));
@@ -210,7 +212,8 @@ export function createRuntime(opts: RuntimeOpts): AgentRuntime {
         const cli = await findCli(spawner, env, spec);
         if (!cli) throw new Error(t(spec.cli.hint));
         const extra = { ...start.env, ...(start.locked ? await lockedEnv(spawner, env, spec, start) : {}) };
-        const client = await AcpClient.spawn({ spawner, command: cli, args: spec.acpArgs, cwd: start.cwd, env: bridgeEnv(env, { extra }), ...timeout });
+        const args = start.locked && spec.lockedArgs ? [...spec.acpArgs, ...spec.lockedArgs] : spec.acpArgs;
+        const client = await AcpClient.spawn({ spawner, command: cli, args, cwd: start.cwd, env: bridgeEnv(env, { extra }), ...timeout });
         return AcpAgentSession.open(client, spec, start);
       }
       const node = await resolveNode(env);

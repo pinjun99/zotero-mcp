@@ -694,7 +694,7 @@ await test("agent switch: an empty chat switches at once; a chat with messages a
   await p.locator(".mdd__cur").click();
   await p.locator('[data-id=":off"]').click();
   assert.deepEqual(await p.locator(".mdd__agent").evaluateAll((els) => els.map((e) => [e.querySelector(".mdd__an").textContent, e.dataset.state, e.getAttribute("aria-checked")])),
-    [["Claude Code", "ok", "true"], ["pi", "ok", "false"], ["OpenCode", "ok", "false"], ["Codex", "bad", "false"], ["Custom", "bad", "false"]], "every agent, with the status detect() gave (Custom unconfigured, #813); those not set up last");
+    [["Claude Code", "ok", "true"], ["pi", "ok", "false"], ["OpenCode", "ok", "false"], ["omp", "ok", "false"], ["Codex", "bad", "false"], ["Custom", "bad", "false"]], "every agent, with the status detect() gave (Custom unconfigured, #813); those not set up last");
   // an agent that is not ready says why and stays unchosen
   await choose(p, "Codex");
   assert.match(await p.locator(".mdd__note").innerText(), /Codex isn't ready: codex is not installed/);
@@ -794,7 +794,7 @@ await test("agent list under load at 300px: 5 built-in and 6 custom agents, full
   assert.deepEqual(await p.evaluate(OVERFLOW), [], "open, with the fold");
   assert.equal(await p.locator(".mdd__h").innerText(), "Custom agents");
   const order = await p.locator(".mdd__alist > [role=radiogroup]:first-child > *").evaluateAll((els) => els.map((e) => e.dataset.id ?? `# ${e.textContent}`));
-  assert.deepEqual(order, ["claude-code", "pi", "opencode", "# Custom agents", "custom", "custom-ollama", "custom-gemini", "custom-goose", "custom-qwen", "custom-mistral"]);
+  assert.deepEqual(order, ["claude-code", "pi", "opencode", "omp", "# Custom agents", "custom", "custom-ollama", "custom-gemini", "custom-goose", "custom-qwen", "custom-mistral"]);
   assert.deepEqual(await p.locator("#zmc-off .mdd__an").allInnerTexts(), ["Codex", "Aider with Sonnet, lab server over SSH"], "the agents not set up, built-in first");
   assert.equal(await p.locator('[data-id=":off"] .mdd__n').innerText(), "2");
   const long = await p.locator('[data-id="custom-ollama"] .mdd__an').evaluate((e) => [e.textContent, e.scrollWidth <= e.clientWidth]);
@@ -957,6 +957,8 @@ await test("model dropdown: the keyboard opens it, moves through agents, models 
   assert.equal(await focused(), "opencode", "up and down move between agents without choosing one");
   assert.equal(await sim(p, () => window.__zmc.host.getSettings().backend), "claude-code");
   await p.keyboard.press("ArrowDown");
+  assert.equal(await focused(), "omp", "then omp, the last built-in agent");
+  await p.keyboard.press("ArrowDown");
   assert.equal(await focused(), "Not set up", "then the fold of agents not set up");
   await p.keyboard.press(" ");
   await p.keyboard.press("ArrowDown");
@@ -1060,7 +1062,7 @@ await test("settings: Translate: the switch, the target language, and the model 
   assert.deepEqual(await model.locator("option").allInnerTexts(), ["Fastest available (recommended)", "Claude Opus", "Claude Sonnet", "Claude Haiku", "Claude Opus 4.1", "Claude Sonnet 4", "Claude Haiku 3.5"]);
   assert.equal(await model.inputValue(), "", "Fastest available is the default");
   await model.selectOption("haiku");
-  assert.deepEqual((await settings(p)).translateModel, { "claude-code": "haiku", codex: "", pi: "", opencode: "" }, "saved per agent");
+  assert.deepEqual((await settings(p)).translateModel, { "claude-code": "haiku", codex: "", pi: "", opencode: "", omp: "" }, "saved per agent");
   assert.equal((await settings(p)).model["claude-code"], "", "the chat's model is another setting");
 
   // Another agent: its own models, and its own (default) choice.
@@ -1306,6 +1308,7 @@ for (const width of [400, 630]) {
         codex: "请安装 Codex（npm i -g @openai/codex），然后运行 `codex login`。",
         pi: "请安装 pi（npm i -g @earendil-works/pi-coding-agent）并配置服务商。",
         opencode: "请安装 OpenCode（npm i -g opencode-ai）。可用 `opencode auth login` 添加服务商，或直接使用它的免费模型。",
+        omp: "请安装 omp（https://omp.sh），然后在 `omp` 中配置服务商。",
       };
       for (const st of window.__zmc.sim.statuses) {
         st.available = false;

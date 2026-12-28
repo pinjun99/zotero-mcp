@@ -26,9 +26,17 @@ const FAST = /\b(fast(est)?|quick|light(weight)?|small|mini)\b/i;
  * "Fastest available": the first model whose own catalog description says it is fast (Claude's Haiku: "Fastest for quick
  * answers"; Codex's 6 Luna: "Fast and affordable model for easier tasks"), else the user's chat model for this backend,
  * else undefined (the backend's default). No id is hardcoded. pi's models have no descriptions: its chat model it is.
+ * A catalog spanning provider namespaces (omp lists all of them) is searched in the chat model's namespace first: a
+ * "fast" model of a provider the user has not signed in to would fail while the chat model's own fast sibling works.
  */
 export function pickTranslateModel(models: ModelOption[], chatModel?: string): string | undefined {
-  return models.find((m) => m.description && FAST.test(m.description))?.id ?? (chatModel && models.some((m) => m.id === chatModel) ? chatModel : undefined);
+  const fast = models.filter((m) => m.description && FAST.test(m.description));
+  const slash = chatModel?.indexOf("/") ?? -1;
+  const scope = slash > 0 ? chatModel!.slice(0, slash) : undefined;
+  const same = scope ? fast.find((m) => m.id.startsWith(`${scope}/`)) : fast[0];
+  if (same) return same.id;
+  if (chatModel && models.some((m) => m.id === chatModel)) return chatModel;
+  return fast[0]?.id;
 }
 
 /** The lightest reasoning level offered: translation needs none. Undefined when the model has no levels. */
