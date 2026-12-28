@@ -7,6 +7,8 @@ import { after, describe, it } from "node:test";
 import { BACKENDS, BACKEND_IDS, isNative, probeLogin, resumeCommand } from "../../src/agent/backends.ts";
 import { createRuntime } from "../../src/agent/runtime.ts";
 import type { Spawner } from "../../src/types.ts";
+import { defaultSettings } from "../../src/ui/fake-catalog.ts";
+import { createTranslator } from "../../src/zotero/translate.ts";
 import { createNodeSpawner } from "../node-spawner.ts";
 import { cleanupTemp, collect, fakeBin, tempDir, textOf } from "./helpers.ts";
 
@@ -93,11 +95,39 @@ describe("omp backend", () => {
     }
   });
 
-  it("locked (Translate): omp runs with no tools, extensions, skills, rules or context files, and keeps no session", async () => {
-    const { dir, dump, runtime } = setup();
+  it("locked (Translate): omp keeps no session and starts no tools or configured MCP servers", async () => {
+    const mcpDump = `${tempDir()}/mcp.json`;
+    const { dir, dump, runtime } = setup({ MOCK_OMP_MCP_DUMP: mcpDump, MOCK_OMP_ACP_SERVERS: '["configured-server"]' });
+    const chat = await runtime.start({ backend: "omp", cwd: dir, brief: "" });
+    await chat.close();
+    assert.deepEqual(JSON.parse(readFileSync(mcpDump, "utf8")), ["configured-server"]);
+
     const s = await runtime.start({ backend: "omp", cwd: dir, brief: "BRIEF", locked: true });
     await s.close();
-    assert.deepEqual(JSON.parse(readFileSync(dump, "utf8")).argv, ["acp", "--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-session", "--no-lsp"]);
+    assert.deepEqual(JSON.parse(readFileSync(mcpDump, "utf8")), []);
+    assert.deepEqual(JSON.parse(readFileSync(dump, "utf8")).argv, ["acp", "--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-session", "--no-lsp", "--config", "zotero-translate-omp.yml"]);
+  });
+
+  it("translates a slash command on the second turn of a warm session", async () => {
+    const { dir, runtime } = setup();
+    const translator = createTranslator({
+      runtime, cwd: async () => dir, env: async () => ({}),
+      settings: () => ({ ...defaultSettings(), backend: "omp", translateTo: "fr" }),
+    });
+    const say = async (text: string) => {
+      let out = "";
+      await translator.translate({ text, onText: (delta) => { out += delta; } });
+      return out;
+    };
+    try {
+      const first = await say("Hello");
+      assert.equal(await say("/plan"), "[French] /plan");
+      assert.equal(first, "[French] Hello");
+      assert.equal(translator.stats().started, 1);
+      assert.equal(translator.stats().session?.currentMode(), "default");
+    } finally {
+      await translator.dispose();
+    }
   });
 
   it("a missing CLI at start says how to install it", async () => {

@@ -53,8 +53,8 @@ export function createTranslator(o: {
   let chain: Promise<unknown> = Promise.resolve();
   let idle: ReturnType<typeof setTimeout> | undefined;
   let started = 0, refused = 0, failedAt = 0, disposed = false;
-  /** The model picked last time, per backend: a later start names it up front instead of switching after session/new. */
-  const picked = new Map<BackendId, string>();
+  /** The automatic pick for each backend's last chat model, to name it up front on a later start. */
+  const picked = new Map<BackendId, { chatModel: string; model: string }>();
 
   const keyOf = (s: PanelSettings, to: string) => [s.backend, s.translateModel[s.backend] ?? "", s.model[s.backend] ?? "", s.auth[s.backend], to].join("|");
   const arm = () => { clearTimeout(idle); idle = setTimeout(() => void close(), IDLE_MS); };
@@ -68,8 +68,11 @@ export function createTranslator(o: {
 
   async function open(s: PanelSettings, to: string): Promise<AgentSession> {
     const b = s.backend;
+    const chatModel = s.model[b] || "";
+    const cached = picked.get(b);
     const known = o.known?.(b);
-    const model = s.translateModel[b] || picked.get(b) || (known ? pickTranslateModel(known.models, s.model[b] || known.model) : undefined);
+    const model = s.translateModel[b] || (cached?.chatModel === chatModel ? cached.model : undefined)
+      || (known ? pickTranslateModel(known.models, chatModel || known.model) : undefined);
     const session = await o.runtime.start({
       backend: b, cwd: await o.cwd(), brief: translatorPrompt(language(to).name), locked: true, ephemeral: true,
       auth: s.auth[b], env: await o.env(s), ...(model ? { model } : {}),
@@ -77,9 +80,9 @@ export function createTranslator(o: {
     started++;
     // Only what could not be named up front: the model (first start, no catalog known), then the lightest reasoning.
     // No permission mode: a locked session has no tools (Claude, pi) or a read-only sandbox (Codex).
-    const pick = model ?? pickTranslateModel(session.models(), s.model[b] || session.defaultModel());
+    const pick = model ?? pickTranslateModel(session.models(), chatModel || session.defaultModel());
     if (pick && pick !== session.currentModel()) await session.setModel(pick).catch(() => undefined);
-    if (pick && !s.translateModel[b]) picked.set(b, pick);
+    if (pick && !s.translateModel[b]) picked.set(b, { chatModel, model: pick });
     const effort = pickLowEffort(session.efforts());
     if (effort && effort !== session.currentEffort()) await session.setEffort(effort).catch(() => undefined);
     session.on((ev) => {
@@ -127,7 +130,8 @@ export function createTranslator(o: {
     });
     running = turn;
     try {
-      await turn.prompt({ text: req.text });
+      // Some agents dispatch leading slash commands before the model sees the prompt.
+      await turn.prompt({ text: `Translate the following PDF text:\n\n${req.text}` });
       w.turns++;
     } catch (e) {
       if (warm?.session === turn) void close(); // the bridge died: the next press starts a fresh one

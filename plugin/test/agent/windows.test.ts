@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { BACKENDS } from "../../src/agent/backends.ts";
 import { dirnameOf, findBinary, withPathFirst } from "../../src/agent/env.ts";
 import { createRuntime, prepareWorkspace } from "../../src/agent/index.ts";
@@ -280,6 +281,49 @@ describe("windows: detect and workspace never touch /bin/sh", () => {
     assert.match(st["claude-code"]!.reason!, /Install Claude Code/);
     assert.ok(calls.some((c) => c.command === `${NPM_DIR}\\codex.cmd` && c.args.join(" ") === "login status"));
     assert.ok(calls.every((c) => c.command !== "/bin/sh"));
+  });
+
+  it("reads the first omp catalog without Node on Windows", async () => {
+    const omp = "C:\\Tools\\omp.exe";
+    const cmd = "C:\\Windows\\System32\\cmd.exe";
+    const temp = "C:\\Users\\李 明\\AppData\\Local\\Temp";
+    const env = { PATH: "C:\\Tools;C:\\Windows\\System32", SystemRoot: "C:\\Windows", TEMP: temp };
+    const mock = fileURLToPath(new URL("../mock-agent.mjs", import.meta.url));
+    const child = createNodeSpawner({ graceMs: 500 });
+    let workspace = "", launches = 0;
+    const spawner: Spawner = {
+      windows: true,
+      baseEnv: async () => env,
+      async run(command, args, opts) {
+        if (command === WHERE) {
+          const found = args[0] === "omp";
+          return { code: found ? 0 : 1, stdout: found ? omp + "\r\n" : "", stderr: "" };
+        }
+        assert.equal(command, cmd);
+        assert.equal(opts.cwd, temp);
+        if (args[2] === "mkdir") {
+          assert.match(args[3]!, /^zotero-chat-catalog-[a-z0-9-]+$/);
+          workspace = `${temp}\\${args[3]}`;
+        } else {
+          assert.deepEqual(args, ["/d", "/c", "rmdir", "/s", "/q", workspace.slice(temp.length + 1)]);
+          workspace = "";
+        }
+        return { code: 0, stdout: "", stderr: "" };
+      },
+      spawn(command, args, opts) {
+        assert.equal(command, omp);
+        assert.deepEqual(args, ["acp"]);
+        assert.ok(workspace);
+        assert.equal(opts.cwd, workspace);
+        launches++;
+        return child.spawn(process.execPath, [mock], { cwd: tempDir(), env: { MOCK_VARIANT: "omp" } });
+      },
+    };
+    const runtime = createRuntime({ spawner, bridgeDir: "C:\\data\\bridges" });
+    assert.equal((await runtime.detect()).find((s) => s.id === "omp")?.available, true);
+    assert.equal((await runtime.catalog("omp")).model, "zhipu-coding-plan/glm-5.3-flash");
+    assert.equal(launches, 1);
+    assert.equal(workspace, "", "the probe removes its workspace");
   });
 
   it("prepareWorkspace makes the folder with node, not mkdir -p", async () => {

@@ -106,6 +106,8 @@ const CUSTOM: BackendSpec = {
 /** The backends run through an npm bridge; OpenCode and omp are their own ACP agents. */
 export type BridgedBackendId = Exclude<BuiltinBackendId, "opencode" | "omp">;
 
+export const OMP_LOCKED_CONFIG = "zotero-translate-omp.yml";
+
 export const BACKENDS: Record<BridgedBackendId, BridgeSpec> & Record<"opencode" | "omp", NativeSpec> = {
   "claude-code": {
     id: "claude-code",
@@ -181,7 +183,7 @@ export const BACKENDS: Record<BridgedBackendId, BridgeSpec> & Record<"opencode" 
     briefVia: "first-prompt",
     claudeMeta: false,
     compacts: false,
-    lockedArgs: ["--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-session", "--no-lsp"],
+    lockedArgs: ["--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-session", "--no-lsp", "--config", OMP_LOCKED_CONFIG],
     resume: (id) => `omp --resume ${id}`,
   },
 };

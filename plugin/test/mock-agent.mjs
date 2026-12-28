@@ -161,6 +161,13 @@ async function handle(msg) {
     case "session/new": {
       if (process.env.MOCK_NEW === "hang") return;
       if (process.env.MOCK_NEW_DUMP) writeFileSync(process.env.MOCK_NEW_DUMP, JSON.stringify(params?._meta ?? null));
+      if (variant === "omp" && process.env.MOCK_OMP_MCP_DUMP) {
+        const args = process.argv.slice(2);
+        const config = args.indexOf("--config");
+        const ambient = config >= 0 && /mcp: *\{acpServers: *\[\]\}/.test(readFileSync(args[config + 1], "utf8"))
+          ? [] : JSON.parse(process.env.MOCK_OMP_ACP_SERVERS ?? "[]");
+        writeFileSync(process.env.MOCK_OMP_MCP_DUMP, JSON.stringify([...ambient, ...params.mcpServers.map((s) => s.name)]));
+      }
       const sid = `mock-${nextSession++}`;
       const sp = params?._meta?.systemPrompt; // a string replaces the system prompt (a locked session), { append } adds to it
       const s = { brief: (typeof sp === "string" ? sp : sp?.append) ?? null, locked: params?._meta?.claudeCode?.options?.tools?.length === 0, model: initialModel(), effort: initialEffort(), mode: initialMode(), history: [], cwd: params?.cwd };
@@ -281,6 +288,21 @@ async function prompt(id, params) {
     if (s) { s.used = (s.used ?? 0) + 1000 + Math.ceil(text.length / 4); s.titled = true; update(sid, { sessionUpdate: "usage_update", used: s.used, size: 200000 }); }
     send({ id, result: { stopReason, usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } } });
   };
+  const selection = /(?:^|<\/zotero-panel-brief>\n\n)Translate the following PDF text:\n\n([\s\S]*)$/.exec(text)?.[1];
+  if (variant === "omp") {
+    if (text.trim() === "/plan") {
+      s.mode = "plan";
+      update(sid, { sessionUpdate: "current_mode_update", currentModeId: s.mode });
+      chunk("Plan mode enabled");
+      return end();
+    }
+    if (selection !== undefined) {
+      const to = /into ([^.]+)\./.exec(text)?.[1] ?? s.translateTo;
+      s.translateTo = to;
+      chunk(`[${to}] ${selection}`);
+      return end();
+    }
+  }
   cancelled.delete(sid);
   // MOCK_BANNER_IN_TURN=1 (pi): the startup banner shows up again inside the first turn, as a straggler.
   if (process.env.MOCK_BANNER_IN_TURN && s && !s.bannered) {
@@ -407,7 +429,7 @@ async function prompt(id, params) {
     }
     const body = !s?.locked ? `[UNLOCKED] ${text}` // a real translation's shape, for snapshots; else the text, marked with the target
       : text.includes("SCENARIO:translate-sample") ? "Workers assigned to a professional destination earned 8% more in the following year, and the gap was still there three years later. The effect was largest for women and for workers who had already changed firms at least once."
-      : `[${to}] ${text.replace(/(SCENARIO:notice )?SCENARIO:translate(-permit|-wait)?\s*/, "")}`;
+      : `[${to}] ${(selection ?? text).replace(/(SCENARIO:notice )?SCENARIO:translate(-permit|-wait)?\s*/, "")}`;
     if (text.includes("SCENARIO:translate-wait")) await sleep(4000); // a slow start: the popup's loading state
     for (let i = 0; i < body.length; i += 6) { if (cancelled.has(sid)) return end("cancelled"); chunk(body.slice(i, i + 6)); await sleep(text.includes("slowly") ? 60 : 8); }
     return end();
