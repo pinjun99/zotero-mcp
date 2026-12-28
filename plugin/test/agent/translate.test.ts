@@ -212,21 +212,27 @@ test("a model known up front starts the session on it (no switch after session/n
   }
 });
 
-test("changing chat providers replaces the cached automatic Translate model", async () => {
-  const models = ["provider-a", "provider-b"].map((id) => ({ id: `${id}/fast`, name: "Fast", description: "Fastest" }));
-  const dump = `${tempDir()}/dump.json`;
-  const chatModel = (provider: string) => ({ ...defaultSettings().model, "claude-code": `${provider}/chat` });
-  const { t, say, set } = translator({ model: chatModel("provider-a") }, { MOCK_DUMP: dump }, () => ({ models, modes: [], efforts: [] }));
-  try {
-    await say("SCENARIO:translate x");
-    assert.equal(t.stats().session?.currentModel(), "provider-a/fast");
-    set({ model: chatModel("provider-b") });
-    t.settingsChanged();
-    await say("SCENARIO:translate x");
-    assert.equal(t.stats().started, 2);
-    assert.equal(JSON.parse(readFileSync(dump, "utf8")).env.ANTHROPIC_MODEL, "provider-b/fast");
-    assert.equal(t.stats().session?.currentModel(), "provider-b/fast");
-  } finally {
-    await t.dispose();
-  }
-});
+for (const useDefault of [false, true]) {
+  test(`changing chat providers replaces the cached automatic Translate model (${useDefault ? "agent default" : "explicit model"})`, async () => {
+    const models = ["provider-a", "provider-b"].map((id) => ({ id: `${id}/fast`, name: "Fast", description: "Fastest" }));
+    const dump = `${tempDir()}/dump.json`;
+    const chatModel = (model: string) => ({ ...defaultSettings().model, "claude-code": model });
+    let model = "provider-a/chat";
+    const { t, say, set } = translator({ model: chatModel(useDefault ? "" : model) }, { MOCK_DUMP: dump }, () => ({ models, modes: [], efforts: [], model }));
+    try {
+      await say("SCENARIO:translate x");
+      assert.equal(t.stats().session?.currentModel(), "provider-a/fast");
+      model = "provider-b/chat";
+      if (!useDefault) {
+        set({ model: chatModel(model) });
+        t.settingsChanged();
+      }
+      await say("SCENARIO:translate x");
+      assert.equal(t.stats().started, 2);
+      assert.equal(JSON.parse(readFileSync(dump, "utf8")).env.ANTHROPIC_MODEL, "provider-b/fast");
+      assert.equal(t.stats().session?.currentModel(), "provider-b/fast");
+    } finally {
+      await t.dispose();
+    }
+  });
+}

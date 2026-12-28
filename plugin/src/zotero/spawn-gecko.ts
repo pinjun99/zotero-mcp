@@ -185,6 +185,11 @@ export function createGeckoSpawner(): Spawner {
     },
     ...(isWindows()
       ? {
+          windowsFiles: {
+            makeDirectory: (path: string) => IOUtils.makeDirectory(path, { createAncestors: false, ignoreExisting: false }),
+            removeDirectory: (path: string) => IOUtils.remove(path, { recursive: true, ignoreAbsent: true }),
+            async writeText(path: string, text: string) { await IOUtils.writeUTF8(path, text); },
+          },
           pathSearch(name: string, env: Record<string, string>) {
             const sp = Subprocess();
             return windowsPathSearch((candidate, searchEnv) => sp.pathSearch(candidate, searchEnv), name, env);

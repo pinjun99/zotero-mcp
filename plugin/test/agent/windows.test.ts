@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } fr
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKENDS } from "../../src/agent/backends.ts";
+import { BACKENDS, OMP_LOCKED_CONFIG } from "../../src/agent/backends.ts";
 import { dirnameOf, findBinary, withPathFirst } from "../../src/agent/env.ts";
 import { createRuntime, prepareWorkspace } from "../../src/agent/index.ts";
 import { cmdLine, shimTarget } from "../../src/agent/windows.ts";
@@ -283,47 +283,80 @@ describe("windows: detect and workspace never touch /bin/sh", () => {
     assert.ok(calls.every((c) => c.command !== "/bin/sh"));
   });
 
-  it("reads the first omp catalog without Node on Windows", async () => {
-    const omp = "C:\\Tools\\omp.exe";
-    const cmd = "C:\\Windows\\System32\\cmd.exe";
-    const temp = "C:\\Users\\李 明\\AppData\\Local\\Temp";
-    const env = { PATH: "C:\\Tools;C:\\Windows\\System32", SystemRoot: "C:\\Windows", TEMP: temp };
+  for (const backend of ["omp", "opencode"] as const) {
+    it(`reads the first ${backend} catalog with UNC TEMP and no Node on Windows`, async () => {
+      const exe = `C:\\Tools\\${backend}.exe`;
+      const temp = "\\\\server\\share\\李 明\\Temp";
+      const env = { PATH: "C:\\Tools;C:\\Windows\\System32", SystemRoot: "C:\\Windows", TEMP: temp };
+      const mock = fileURLToPath(new URL("../mock-agent.mjs", import.meta.url));
+      const child = createNodeSpawner({ graceMs: 500 });
+      let workspace = "", launches = 0;
+      const spawner: Spawner = {
+        windows: true,
+        baseEnv: async () => env,
+        async run(command, args) {
+          assert.equal(command, WHERE);
+          const found = args[0] === backend;
+          return { code: found ? 0 : 1, stdout: found ? exe + "\r\n" : "", stderr: "" };
+        },
+        windowsFiles: {
+          async makeDirectory(path) {
+            assert.ok(path.startsWith(temp + "\\"));
+            assert.match(path.slice(temp.length + 1), /^zotero-chat-catalog-[a-z0-9-]+$/);
+            workspace = path;
+          },
+          async removeDirectory(path) {
+            assert.equal(path, workspace);
+            workspace = "";
+          },
+          async writeText() { assert.fail("catalog probing does not write an overlay"); },
+        },
+        spawn(command, args, opts) {
+          assert.equal(command, exe);
+          assert.deepEqual(args, ["acp"]);
+          assert.ok(workspace);
+          assert.equal(opts.cwd, workspace);
+          launches++;
+          return child.spawn(process.execPath, [mock], { cwd: tempDir(), env: { MOCK_VARIANT: backend } });
+        },
+      };
+      const runtime = createRuntime({ spawner, bridgeDir: "C:\\data\\bridges" });
+      assert.equal((await runtime.detect()).find((s) => s.id === backend)?.available, true);
+      assert.equal((await runtime.catalog(backend)).model, backend === "omp" ? "zhipu-coding-plan/glm-5.3-flash" : "opencode/big-pickle");
+      assert.equal(launches, 1);
+      assert.equal(workspace, "", "the probe removes its workspace");
+    });
+  }
+
+  it("writes the locked omp overlay into a UNC Translate workspace before launch", async () => {
+    const exe = "C:\\Tools\\omp.exe";
+    const cwd = "\\\\server\\share\\Zotero Data\\translate";
+    const { spawner } = windows((command, args) => {
+      assert.equal(command, WHERE);
+      assert.equal(args[0], "omp");
+      return { code: 0, stdout: exe + "\r\n" };
+    });
     const mock = fileURLToPath(new URL("../mock-agent.mjs", import.meta.url));
     const child = createNodeSpawner({ graceMs: 500 });
-    let workspace = "", launches = 0;
-    const spawner: Spawner = {
-      windows: true,
-      baseEnv: async () => env,
-      async run(command, args, opts) {
-        if (command === WHERE) {
-          const found = args[0] === "omp";
-          return { code: found ? 0 : 1, stdout: found ? omp + "\r\n" : "", stderr: "" };
-        }
-        assert.equal(command, cmd);
-        assert.equal(opts.cwd, temp);
-        if (args[2] === "mkdir") {
-          assert.match(args[3]!, /^zotero-chat-catalog-[a-z0-9-]+$/);
-          workspace = `${temp}\\${args[3]}`;
-        } else {
-          assert.deepEqual(args, ["/d", "/c", "rmdir", "/s", "/q", workspace.slice(temp.length + 1)]);
-          workspace = "";
-        }
-        return { code: 0, stdout: "", stderr: "" };
-      },
-      spawn(command, args, opts) {
-        assert.equal(command, omp);
-        assert.deepEqual(args, ["acp"]);
-        assert.ok(workspace);
-        assert.equal(opts.cwd, workspace);
-        launches++;
-        return child.spawn(process.execPath, [mock], { cwd: tempDir(), env: { MOCK_VARIANT: "omp" } });
+    let overlay = "";
+    spawner.windowsFiles = {
+      async makeDirectory() { assert.fail("the caller already made the Translate workspace"); },
+      async removeDirectory() { assert.fail("the Translate workspace is reused"); },
+      async writeText(path, text) {
+        assert.equal(path, `${cwd}\\${OMP_LOCKED_CONFIG}`);
+        overlay = text;
       },
     };
+    spawner.spawn = (command, args, opts) => {
+      assert.equal(command, exe);
+      assert.equal(opts.cwd, cwd);
+      assert.deepEqual(args.slice(-2), ["--config", OMP_LOCKED_CONFIG]);
+      assert.equal(overlay, "mcp: {acpServers: []}\n");
+      return child.spawn(process.execPath, [mock], { cwd: tempDir(), env: { MOCK_VARIANT: "omp" } });
+    };
     const runtime = createRuntime({ spawner, bridgeDir: "C:\\data\\bridges" });
-    assert.equal((await runtime.detect()).find((s) => s.id === "omp")?.available, true);
-    assert.equal((await runtime.catalog("omp")).model, "zhipu-coding-plan/glm-5.3-flash");
-    assert.equal(launches, 1);
-    assert.equal(workspace, "", "the probe removes its workspace");
+    const session = await runtime.start({ backend: "omp", cwd, brief: "", locked: true });
+    await session.close();
   });
 
   it("prepareWorkspace makes the folder with node, not mkdir -p", async () => {

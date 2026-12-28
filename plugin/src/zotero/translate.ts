@@ -56,7 +56,11 @@ export function createTranslator(o: {
   /** The automatic pick for each backend's last chat model, to name it up front on a later start. */
   const picked = new Map<BackendId, { chatModel: string; model: string }>();
 
-  const keyOf = (s: PanelSettings, to: string) => [s.backend, s.translateModel[s.backend] ?? "", s.model[s.backend] ?? "", s.auth[s.backend], to].join("|");
+  const keyOf = (s: PanelSettings, to: string, known?: Catalog) => {
+    const b = s.backend;
+    const model = s.translateModel[b];
+    return [b, model ?? "", s.model[b] || (!model && known?.model) || "", s.auth[b], to].join("|");
+  };
   const arm = () => { clearTimeout(idle); idle = setTimeout(() => void close(), IDLE_MS); };
 
   const close = async (): Promise<void> => {
@@ -66,13 +70,12 @@ export function createTranslator(o: {
     await w?.session.close().catch(() => undefined);
   };
 
-  async function open(s: PanelSettings, to: string): Promise<AgentSession> {
+  async function open(s: PanelSettings, to: string, known?: Catalog): Promise<AgentSession> {
     const b = s.backend;
-    const chatModel = s.model[b] || "";
+    const chatModel = s.model[b] || known?.model || "";
     const cached = picked.get(b);
-    const known = o.known?.(b);
     const model = s.translateModel[b] || (cached?.chatModel === chatModel ? cached.model : undefined)
-      || (known ? pickTranslateModel(known.models, chatModel || known.model) : undefined);
+      || (known ? pickTranslateModel(known.models, chatModel) : undefined);
     const session = await o.runtime.start({
       backend: b, cwd: await o.cwd(), brief: translatorPrompt(language(to).name), locked: true, ephemeral: true,
       auth: s.auth[b], env: await o.env(s), ...(model ? { model } : {}),
@@ -95,12 +98,13 @@ export function createTranslator(o: {
 
   /** The ready session for these settings and language; one start at a time, shared by a preload and the press. */
   async function session(s: PanelSettings, to: string): Promise<Warm> {
-    const key = keyOf(s, to);
+    const known = o.known?.(s.backend);
+    const key = keyOf(s, to, known);
     if (opening && opening.key !== key) await opening.p.catch(() => undefined);
     if (warm && (warm.key !== key || warm.turns >= MAX_TURNS)) void close();
     if (warm) return warm;
     if (!opening) {
-      const p = open(s, to).then(async (session) => {
+      const p = open(s, to, known).then(async (session) => {
         if (disposed) { await session.close(); throw new Error("closed"); }
         arm();
         return (warm = { key, to, setting: s.translateTo, session, turns: 0 });
@@ -165,7 +169,7 @@ export function createTranslator(o: {
     },
     settingsChanged() {
       const s = o.settings();
-      if (warm && (warm.key !== keyOf(s, warm.to) || warm.setting !== s.translateTo)) void close();
+      if (warm && (warm.key !== keyOf(s, warm.to, o.known?.(s.backend)) || warm.setting !== s.translateTo)) void close();
     },
     stats: () => ({ started, refused, session: warm?.session ?? null }),
     dispose() { disposed = true; return close(); },

@@ -24,7 +24,7 @@ export interface RuntimeOpts {
 }
 
 const nodeMissing = () => t("agent.nodeMissing");
-const windowsCmd = (env: Record<string, string>) => env.ComSpec || `${env.SystemRoot || "C:\\Windows"}\\System32\\cmd.exe`;
+const windowsPath = (dir: string, name: string) => dir.replace(/[\\/]+$/, "") + "\\" + name;
 
 /**
  * Remove a probe's temp workspace, and the empty project folder Claude Code makes for it under ~/.claude/projects
@@ -54,10 +54,13 @@ async function lockedEnv(spawner: Spawner, env: Record<string, string>, spec: Ba
   if (spec.id === "omp") {
     // ACP loads servers named in mcp.acpServers even with --no-tools and an empty session/new MCP list.
     const config = "mcp: {acpServers: []}";
-    const opts = { cwd, env, timeoutMs: 10_000 };
+    if (spawner.windowsFiles) {
+      await spawner.windowsFiles.writeText(windowsPath(cwd, OMP_LOCKED_CONFIG), config + "\n");
+      return {};
+    }
     const r = spawner.windows
-      ? await spawner.run(windowsCmd(env), ["/d", "/c", `echo ${config}>${OMP_LOCKED_CONFIG}`], opts)
-      : await spawner.run("/bin/sh", ["-c", 'printf "%s\\n" "$1" > "$2"', "sh", config, OMP_LOCKED_CONFIG], opts);
+      ? await nodeEval(spawner, env, 'require("fs").writeFileSync(process.argv[1], process.argv[2])', windowsPath(cwd, OMP_LOCKED_CONFIG), config + "\n")
+      : await spawner.run("/bin/sh", ["-c", 'printf "%s\\n" "$1" > "$2"', "sh", config, OMP_LOCKED_CONFIG], { cwd, env, timeoutMs: 10_000 });
     if (r.code !== 0) throw new Error(`could not prepare omp for translation: ${r.stderr.trim() || "write failed"}`);
     return {};
   }
@@ -104,18 +107,19 @@ export function createRuntime(opts: RuntimeOpts): AgentRuntime {
   /** A short-lived session in a temp workspace, read and closed. Nothing is left running; Claude is asked not to keep the session, the others cannot be. */
   async function probeCatalog(id: BackendId): Promise<Catalog> {
     const env = await spawner.baseEnv();
-    // Use a relative, ASCII-only directory name in cmd.exe. The temp path stays in the process's cwd.
-    const nativeWindows = spawner.windows && id !== "custom" && isNative(BACKENDS[id]);
-    const temp = env.TEMP || env.TMP || env.USERPROFILE || env.HOME || env.SystemRoot || "C:\\Windows";
-    const name = nativeWindows ? `zotero-chat-catalog-${Date.now()}-${Math.random().toString(36).slice(2)}` : "";
-    const opts = { cwd: temp, env, timeoutMs: 10_000 };
-    const made = nativeWindows
-      ? await spawner.run(windowsCmd(env), ["/d", "/c", "mkdir", name], opts)
-      : spawner.windows
-      ? await nodeEval(spawner, env, 'const{tmpdir}=require("os");console.log(require("fs").mkdtempSync(require("path").join(tmpdir(),"zotero-chat-catalog-")))')
-      : await spawner.run("/bin/sh", ["-c", 'mktemp -d "${TMPDIR:-/tmp}/zotero-chat-catalog.XXXXXX"'], { env, timeoutMs: 10_000 });
-    const cwd = nativeWindows ? `${temp.replace(/[\\/]+$/, "")}\\${name}` : made.stdout.trim();
-    if (made.code !== 0 || !cwd) throw new Error("could not create a temporary workspace to read the agent's options");
+    const files = id !== "custom" && isNative(BACKENDS[id]) ? spawner.windowsFiles : undefined;
+    let cwd: string;
+    if (files) {
+      const temp = env.TEMP || env.TMP || env.USERPROFILE || env.HOME || env.SystemRoot || "C:\\Windows";
+      cwd = windowsPath(temp, `zotero-chat-catalog-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      await files.makeDirectory(cwd);
+    } else {
+      const made = spawner.windows
+        ? await nodeEval(spawner, env, 'const{tmpdir}=require("os");console.log(require("fs").mkdtempSync(require("path").join(tmpdir(),"zotero-chat-catalog-")))')
+        : await spawner.run("/bin/sh", ["-c", 'mktemp -d "${TMPDIR:-/tmp}/zotero-chat-catalog.XXXXXX"'], { env, timeoutMs: 10_000 });
+      cwd = made.stdout.trim();
+      if (made.code !== 0 || !cwd) throw new Error("could not create a temporary workspace to read the agent's options");
+    }
     try {
       const session = await runtime.start({ backend: id, cwd, brief: "", ephemeral: true });
       try {
@@ -131,8 +135,8 @@ export function createRuntime(opts: RuntimeOpts): AgentRuntime {
         await session.close();
       }
     } finally {
-      await (nativeWindows
-        ? spawner.run(windowsCmd(env), ["/d", "/c", "rmdir", "/s", "/q", name], opts)
+      await (files
+        ? files.removeDirectory(cwd)
         : spawner.windows
         ? nodeEval(spawner, env, 'require("fs").rmSync(process.argv[1],{recursive:true,force:true})', cwd)
         : spawner.run("/bin/sh", ["-c", CATALOG_CLEANUP, "sh", cwd], { env, timeoutMs: 10_000 })

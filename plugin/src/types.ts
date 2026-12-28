@@ -229,6 +229,12 @@ export interface Spawner {
   baseEnv(): Promise<Record<string, string>>;
   /** Optional native PATH search (Gecko's Subprocess.pathSearch on Windows avoids OEM-codepage corruption in where.exe stdout). */
   pathSearch?(name: string, env: Record<string, string>): Promise<string | null>;
+  /** Native file operations for Windows agent workspaces, including UNC paths. */
+  windowsFiles?: {
+    makeDirectory(path: string): Promise<void>;
+    removeDirectory(path: string): Promise<void>;
+    writeText(path: string, text: string): Promise<void>;
+  };
 }
 
 // ───────────────────────────── ui/ ─────────────────────────────
