@@ -1,6 +1,6 @@
 # Zotero Agent
 
-Zotero Agent is an AI chat panel inside Zotero, on the right of the library and of every reader tab. It talks to your own AI agent (Claude Code, Codex, pi or OpenCode), tells it what you have open (the selected item, the page you are on, the text or area you selected), and lets it work your library through [`zotero-cli`](cli.md) and its skill. Answers cite papers with real `zotero://` links, so a click opens the PDF at that page.
+Zotero Agent is an AI chat panel inside Zotero, on the right of the library and of every reader tab. It talks to your own AI agent (Claude Code, Codex, pi, OpenCode or omp), tells it what you have open (the selected item, the page you are on, the text or area you selected), and lets it work your library through [`zotero-cli`](cli.md) and its skill. Answers cite papers with real `zotero://` links, so a click opens the PDF at that page.
 
 The agent is not restricted by the panel: it can search the web, run shell commands and read files, as it would in a terminal. Permission requests show up as cards in the chat, and a mode setting chooses between asking every time and allowing everything.
 
@@ -35,7 +35,7 @@ From a source checkout there is no packaged copy; build it with `npm ci && npm r
 
 ## First run
 
-Open the panel from the toolbar button. The first time, a short welcome has you choose your agent (Claude Code, Codex, pi or OpenCode, each marked ready or not), then runs a check that lists what is missing and, where it can, offers a one-click fix. "Skip setup" leaves it for later; the dot at the top of the panel always shows what is missing. The check covers:
+Open the panel from the toolbar button. The first time, a short welcome has you choose your agent (Claude Code, Codex, pi, OpenCode or omp, each marked ready or not), then runs a check that lists what is missing and, where it can, offers a one-click fix. "Skip setup" leaves it for later; the dot at the top of the panel always shows what is missing. The check covers:
 
 - Zotero's local API is reachable. In Zotero's settings, turn on "Allow other applications on this computer to communicate with Zotero".
 - Writes are authorized (Zotero 10 or newer). Run `zotero-mcp authorize-local` once and choose "Always Allow".
@@ -43,7 +43,7 @@ Open the panel from the toolbar button. The first time, a short welcome has you 
 - Node.js is installed.
 - An agent is installed and signed in.
 
-The panel installs the agent's ACP bridge once into its own data folder with `npm install`, so the first run needs network access. After that, chats start without it. OpenCode needs no bridge: it speaks ACP itself.
+The panel installs the agent's ACP bridge once into its own data folder with `npm install`, so the first run needs network access. After that, chats start without it. OpenCode and omp need no bridge: they speak ACP themselves.
 
 ## Agents and sign-in
 
@@ -53,8 +53,9 @@ The panel installs the agent's ACP bridge once into its own data folder with `np
 | Codex | `@agentclientprotocol/codex-acp` |
 | pi | `pi-acp` |
 | OpenCode | none: the panel runs `opencode acp` |
+| omp | none: the panel runs `omp acp` |
 
-Claude Code and Codex each run in one of two ways, chosen per agent in the settings (pi and OpenCode have no subscription: they run on the providers you have configured in them):
+Claude Code and Codex each run in one of two ways, chosen per agent in the settings (pi, OpenCode and omp have no subscription: they run on the providers you have configured in them):
 
 - **Subscription.** The agent uses the login it already has on this machine (sign in once in a terminal with `claude`, `codex` or `pi`). The panel shows the account the bridge reports, for example "Claude Max". No key is involved.
 - **API key.** You paste a key; the plugin stores it in Zotero's login manager, never in preferences, and hands it to the bridge as an environment variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...).
@@ -64,6 +65,10 @@ The plugin never runs a model itself.
 ### OpenCode
 
 Install OpenCode (`npm i -g opencode-ai`, or any of the ways its site lists) and choose **OpenCode**. With no provider set up it chats on OpenCode Zen's free models; `opencode auth login` adds your own, and the model list shows whatever OpenCode offers (effort levels appear for a model that has them). Its two modes are OpenCode's own agents: **build** edits files and runs commands as OpenCode's permission settings allow, which by default means without asking, so no permission cards appear; **plan** reads and plans and changes nothing. The panel has no login to check for OpenCode, so "ready" means the `opencode` command was found. Summarise now is not offered: OpenCode does not advertise a `/compact` command over ACP.
+
+### omp
+
+Install omp ([omp.sh](https://omp.sh)) and choose **omp**. The panel runs `omp acp` directly. Models are the ones omp offers across the providers configured in `~/.omp`; thinking levels appear for a model that has them. Its two modes are **default** (asks before editing or running) and **plan** (read-only). The panel has no login to check for omp, so "ready" means the `omp` command was found. Summarise now is not offered: `/compact` is advertised, but the panel has not verified it. Translate starts omp with no tools, extensions, skills, rules or context files.
 
 ### Custom ACP agents
 
@@ -186,13 +191,13 @@ Because the agent keeps the session itself, you can continue a chat from a termi
 cd '/Users/you/Documents/Zotero-Agent' && claude --resume <session id>
 ```
 
-Codex uses `codex resume <session id>`, pi uses `pi --session <session id>` and OpenCode uses `opencode --session <session id>`. Two things to know: do not run the same chat in the panel and in a terminal at the same time, and what you add in the terminal does not show up in the panel's history list (the panel keeps its own copy of the conversation; the agent's context has it).
+Codex uses `codex resume <session id>`, pi uses `pi --session <session id>`, OpenCode uses `opencode --session <session id>` and omp uses `omp --resume <session id>`. Two things to know: do not run the same chat in the panel and in a terminal at the same time, and what you add in the terminal does not show up in the panel's history list (the panel keeps its own copy of the conversation; the agent's context has it).
 
 **The `papers` folder.** When you start writing about a PDF (the one open in the reader, or the one item selected in the library), the panel has Zotero extract its text into `papers/` in the default chat folder, one file per PDF, for example `papers/3QW3D95Y-callaway-2021.txt`, with a line like `[p.7]` where each page starts. The agent searches that file instead of fetching the paper page by page, and the context block names it once per chat. The text is made locally, from the PDF already on your disk, and nothing is sent anywhere by the panel; the agent reads from the file like any other file in its folder. A file is made again when its PDF changes, and files unused for 60 days, then the oldest beyond 200 MB, are deleted. If you chose a chat folder of your own, nothing is written into it: the files go into your Zotero profile, under `zotero-chat/papers/`.
 
 ## Privacy
 
-The plugin has no server and sends nothing itself. What leaves your machine is whatever the agent you chose sends to its own provider: your messages, the context block the panel adds to them (the open item, page and selection, and the paper's metadata: authors, venue, DOI, abstract, tags, collections), and anything the agent reads or fetches while working, such as PDF text. The panel's chat history is stored locally in your Zotero profile, under `zotero-chat/sessions/`. The agent keeps its own record of each session as well (for Claude Code under `~/.claude/projects`, for Codex under `~/.codex/sessions`, for pi under `~/.pi/agent/sessions`, for OpenCode in its database under `~/.local/share/opencode`); that is what makes terminal resume work, and it follows that agent's own settings and retention. Translate sends the selected text (up to 6,000 characters) to the same provider; Claude and pi keep no record of those sessions, Codex and OpenCode keep their usual one.
+The plugin has no server and sends nothing itself. What leaves your machine is whatever the agent you chose sends to its own provider: your messages, the context block the panel adds to them (the open item, page and selection, and the paper's metadata: authors, venue, DOI, abstract, tags, collections), and anything the agent reads or fetches while working, such as PDF text. The panel's chat history is stored locally in your Zotero profile, under `zotero-chat/sessions/`. The agent keeps its own record of each session as well (for Claude Code under `~/.claude/projects`, for Codex under `~/.codex/sessions`, for pi under `~/.pi/agent/sessions`, for OpenCode in its database under `~/.local/share/opencode`; omp keeps its own too); that is what makes terminal resume work, and it follows that agent's own settings and retention. Translate sends the selected text (up to 6,000 characters) to the same provider; Claude and pi keep no record of those sessions, Codex and OpenCode keep their usual one, and omp is started with `--no-session`.
 
 ## Troubleshooting
 

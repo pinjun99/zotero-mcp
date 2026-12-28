@@ -1,7 +1,7 @@
 # Zotero Agent plugin: design
 
 A side panel inside Zotero (library view and reader tabs) that chats with an agent. The agent is a normal
-ACP agent (Claude Code, Codex, pi, OpenCode) run on the user's own subscription, or on an API key. It uses `zotero-cli`
+ACP agent (Claude Code, Codex, pi, OpenCode, omp) run on the user's own subscription, or on an API key. It uses `zotero-cli`
 and its skill for everything Zotero. The panel adds three things: the agent's **context** (what is open, which
 page, what is selected), a **good chat UI**, and **one-click setup**. Nothing in the agent is restricted: web,
 paper search outside the library, shell, files: it does what it would do in a terminal.
@@ -32,6 +32,7 @@ Zotero main window ── #tabs-deck lives in an hbox below the tab bar; we appe
 - ACP bridge for Claude: npm `@agentclientprotocol/claude-agent-acp` (0.85.1 tested; `@zed-industries/claude-code-acp`
   is deprecated). Codex: `@agentclientprotocol/codex-acp`. pi: `pi-acp`. Verify with `npm view` before pinning. OpenCode
   needs no bridge: `opencode acp` is the agent (1.19.5 measured; backends.ts has the shape), so it needs no Node either.
+  omp is the same kind of native ACP agent: `omp acp` (19.8.15 measured).
 - `session_info_update` titles, read from the pinned bridge sources on 2026-11-13 (live timing not re-measured; the
   panel consumes them wherever they arrive, and names a chat by its own fallback chain until one does):
   claude-agent-acp 0.85.1 has a whole `session-titles` module: Claude Code's own auto-titling never runs under the
