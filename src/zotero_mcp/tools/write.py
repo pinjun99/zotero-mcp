@@ -2335,17 +2335,44 @@ def _fetch_embedded_metadata(
     or hostile must degrade the item, never fail the call — but a degraded
     item that does not say it was degraded is how a library fills up with
     URL-titled stubs nobody notices.
+
+    The URL is caller- or CrossRef-supplied, so it goes through the same
+    public-host check as the PDF download path, and redirects are followed
+    by hand so a public hop cannot bounce the request onto a private one.
     """
     try:
-        resp = requests.get(
-            url,
-            headers={
-                "User-Agent": _utils.USER_AGENT,
-                "Accept": "text/html,application/xhtml+xml",
-            },
-            timeout=_EMBEDDED_METADATA_TIMEOUT,
-            stream=True,
-        )
+        current = url
+        resp = None
+        for _ in range(_helpers._MAX_PDF_REDIRECTS + 1):
+            if not _helpers._url_resolves_to_public_host(current):
+                ctx.info(f"Embedded metadata URL rejected: {current}")
+                return None, "the URL is not a public http(s) address"
+            resp = requests.get(
+                current,
+                headers={
+                    "User-Agent": _utils.USER_AGENT,
+                    "Accept": "text/html,application/xhtml+xml",
+                },
+                timeout=_EMBEDDED_METADATA_TIMEOUT,
+                stream=True,
+                allow_redirects=False,
+            )
+            if resp.status_code in _helpers._REDIRECT_STATUSES:
+                location = resp.headers.get("Location")
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+                if not location:
+                    ctx.info(f"Redirect without Location while fetching {current}")
+                    return None, "the page redirected without a Location header"
+                current = urljoin(current, location)
+                resp = None
+                continue
+            break
+        else:
+            ctx.info(f"Too many redirects while fetching {url}")
+            return None, "the page redirected too many times"
         resp.raise_for_status()
 
         content_type = resp.headers.get("Content-Type", "").lower()

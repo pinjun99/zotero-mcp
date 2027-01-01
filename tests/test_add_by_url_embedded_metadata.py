@@ -68,6 +68,18 @@ def patched(fake_zot):
         yield fake_zot
 
 
+@pytest.fixture(autouse=True)
+def _allow_metadata_fetch_hosts(monkeypatch):
+    """These tests mock the page fetch and use hosts such as ``ojs.example``.
+
+    The metadata reader now refuses a host that does not resolve to a public
+    address, so the unit tests have to skip that DNS check. The guard itself
+    is covered in ``test_embedded_metadata_ssrf.py``.
+    """
+    from zotero_mcp.tools import _helpers
+    monkeypatch.setattr(_helpers, "_url_resolves_to_public_host", lambda url: True)
+
+
 class TestEmbeddedMetadataIsUsed:
     def test_article_page_creates_a_journal_article(self, patched):
         with patch("zotero_mcp.tools.write.requests.get",
